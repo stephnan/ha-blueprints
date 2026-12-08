@@ -2,6 +2,7 @@ blueprint:
   name: Create Music Card automation
   description: Startet ein Musik-Skript beim Auflegen einer RFID-Karte im Wohnzimmer,
     sofern die RFID-Musiksteuerung aktiviert und der Fernseher ausgeschaltet ist.
+    Ist die Kartensteuerung gesperrt, wird optional eine Sprachansage abgespielt.
   domain: automation
   homeassistant:
     min_version: 2024.10.0
@@ -48,8 +49,55 @@ blueprint:
             - media_player
           multiple: false
           reorder: false
+    blocked_announcement:
+      name: Ansage bei gesperrter Kartensteuerung
+      description: Spielt eine Sprachansage ab, wenn eine Karte aufgelegt wird, die
+        Kartensteuerung aber gesperrt ist.
+      collapsed: true
+      input:
+        announce_enabled:
+          name: Ansage aktivieren
+          default: true
+          selector:
+            boolean: {}
+        announce_player:
+          name: Lautsprecher für die Ansage
+          description: Mediaplayer, der Ansagen unterstützt (z. B. Sonos).
+          default: media_player.unnamed_room_5
+          selector:
+            entity:
+              filter:
+              - domain:
+                - media_player
+              multiple: false
+              reorder: false
+        tts_engine:
+          name: Sprachausgabe (TTS)
+          default: tts.home_assistant_cloud
+          selector:
+            entity:
+              filter:
+              - domain:
+                - tts
+              multiple: false
+              reorder: false
+        announce_language:
+          name: Sprache
+          default: de-DE
+          selector:
+            text: {}
+        announce_message:
+          name: Ansagetext
+          default: Die Musikkarten sind gerade gesperrt.
+          selector:
+            text: {}
   source_url: https://raw.githubusercontent.com/stephnan/ha-blueprints/refs/heads/main/automations/create_music_trigger.yaml
 mode: single
+variables:
+  announce_enabled: !input announce_enabled
+  tts_engine: !input tts_engine
+  announce_language: !input announce_language
+  announce_message: !input announce_message
 triggers:
 - trigger: state
   entity_id: !input motion_sensor
@@ -57,15 +105,34 @@ triggers:
   - unavailable
   - unknown
   to: 'on'
-conditions:
-- condition: state
-  entity_id: !input control_switch
-  state: 'on'
-- condition: not
-  conditions:
-  - condition: state
-    entity_id: !input tv_media_player
-    state: 'on'
+conditions: []
 actions:
-- action: script.turn_on
-  target: !input target_script
+- choose:
+  - alias: Kartensteuerung freigegeben – Musik starten
+    conditions:
+    - condition: state
+      entity_id: !input control_switch
+      state: 'on'
+    - condition: not
+      conditions:
+      - condition: state
+        entity_id: !input tv_media_player
+        state: 'on'
+    sequence:
+    - action: script.turn_on
+      target: !input target_script
+  default:
+  - alias: Kartensteuerung gesperrt – Ansage abspielen
+    if:
+    - condition: template
+      value_template: '{{ announce_enabled }}'
+    then:
+    - action: media_player.play_media
+      continue_on_error: true
+      target:
+        entity_id: !input announce_player
+      data:
+        media_content_type: music
+        media_content_id: media-source://tts/{{ tts_engine }}?message={{ announce_message
+          | urlencode }}&language={{ announce_language }}
+        announce: true
